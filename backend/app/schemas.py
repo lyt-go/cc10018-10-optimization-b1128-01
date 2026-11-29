@@ -29,3 +29,25 @@ class EntryPayload(BaseModel):
 class ActionPayload(BaseModel):
     action: str
     remark: str | None = None
+
+
+class CandidateBatchPayload(BaseModel):
+    """报告员把筛选时实际勾选的排查记录提交为报告候选批次。"""
+    report_id: int
+    record_ids: list[int] = Field(default_factory=list)
+
+
+class RecheckPayload(BaseModel):
+    """对候选批次内已变更的证据发起重新核对。"""
+    record_ids: list[int] = Field(default_factory=list)
+
+
+class CorrectionPayload(BaseModel):
+    """调查员对已提交/已确认的排查记录补交迟到更正。"""
+    values: dict[str, Any] = Field(default_factory=dict)
+
+
+class AdoptCandidatesPayload(BaseModel):
+    """评价报告采纳候选批次；待核/已变更证据默认在草稿内剔除。"""
+    batch_id: int
+    drop_pending: bool = True

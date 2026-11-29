@@ -10,18 +10,42 @@
 ```text
 .
 ├── frontend/                 Vue 3 + Vite + TypeScript 前端
-│   ├── src/views/WorkbenchView.vue|tsx  全部模块共享工作台
+│   ├── src/views/WorkbenchView.vue|tsx  全部模块共享工作台（含分页）
+│   ├── src/components/PollutionEvidencePanel.vue  污染源跨页勾选与候选批次
+│   ├── src/components/ReportEvidencePanel.vue     报告采纳与冻结证据查看
 │   ├── src/data/modules.ts              18个业务模块配置
 │   ├── src/api/              统一请求封装
 │   └── vite.config.ts        dev server 配置（open: false）
 ├── backend/                  FastAPI（Python） 后端
 │   ├── app/routers/resource.py  通用查询/导出/登记/动作接口
+│   ├── app/routers/evidence.py  排查证据工作流（候选批次/迟到更正/采纳）
 │   ├── app/services/<key>.py    每个模块独立领域逻辑
+│   ├── app/services/report_candidate.py  报告候选批次（独立存储）
 │   ├── app/services/base.py     共享服务骨架
 │   └── app/store.py          内存数据仓库与示例数据
 ├── .gitignore
 └── docker-compose.yml
 ```
+
+## 排查证据工作流（污染源排查 → 评价报告）
+
+报告员在「污染源排查」页按 **所属海域** 筛选证据，勾选项以排查记录 id 跨页保留，
+通过「报告候选批次」交给「评价报告」确认：
+
+- **严格海域归属**：`所属海域` 按报告的「评价海域」严格相等过滤，黄海、东海各有
+  一条同名「长江入海口」也不会混淆；跨海域绑定整单拒绝（HTTP 400）。
+- **跨页勾选去重**：候选批次按记录 id 收证据，重复提交、翻回上一页再次勾选，
+  同一条记录只计入一次，每份证据带唯一编号（如 `PS-0006`）与可查归属。
+- **迟到更正与版本**：调查员对已提交记录补交更正时，旧值进入「证据变更」历史，
+  「证据版本」自增、记录回到「待核对」；候选批次实时把受影响项标为
+  「已变更待核 / 需重新核对」，未受影响的勾选保持「已受理」，重新核对后恢复可采用。
+- **草稿内剔除待核**：报告采纳批次时只收下「已受理」证据，待核/已变更项在草稿内
+  剔除，已受理选项可直接完成「提交报告 → 审定 → 发布」。
+- **发布即冻结**：报告发布后保留发布时的排查地址、疑似来源快照，之后排查区域
+  调整不影响旧证据，且不能再采纳新批次。
+
+证据工作流接口前缀为 `/api/evidence-workflow/*`，候选批次独立存储，不计入 18 个
+通用业务模块。
 
 ## 启动
 
@@ -34,6 +58,8 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 ```
 
 健康检查：`curl http://127.0.0.1:8000/api/health`
+
+后端测试：`.venv/bin/python -m pytest tests/`（需安装 pytest 与 httpx）
 
 ### 前端
 

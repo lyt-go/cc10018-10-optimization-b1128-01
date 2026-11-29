@@ -28,7 +28,7 @@
       </span>
     </p>
 
-    <form class="filter-bar" @submit.prevent="reload">
+    <form class="filter-bar" @submit.prevent="applyFilter">
       <label v-for="field in filterFields" :key="field" class="filter-item">
         <span>{{ field }}</span>
         <input v-model="filters[field]" :data-testid="`filter-${field}`" :placeholder="`按${field}检索`" />
@@ -88,13 +88,31 @@
 
     <footer class="page-foot">
       <span>共 {{ total }} 条{{ meta.name }}记录</span>
+      <div class="pager">
+        <button class="btn" type="button" :disabled="page <= 1" data-testid="page-prev" @click="goPage(page - 1)">
+          上一页
+        </button>
+        <span data-testid="page-info">第 {{ page }} 页 / 共 {{ totalPages }} 页</span>
+        <button
+          class="btn"
+          type="button"
+          :disabled="page >= totalPages"
+          data-testid="page-next"
+          @click="goPage(page + 1)"
+        >
+          下一页
+        </button>
+      </div>
       <span v-if="errorMessage" class="error-text">{{ errorMessage }}</span>
     </footer>
+
+    <PollutionEvidencePanel v-if="meta.key === 'pollution_source'" />
+    <ReportEvidencePanel v-if="meta.key === 'assessment_report'" />
   </section>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 
 import {
   createEntry,
@@ -103,28 +121,38 @@ import {
   moduleMeta,
   runAction as applyAction,
 } from '@/api/backend-service'
-import type { EntryRow } from '@/data/types'
+import PollutionEvidencePanel from '@/components/PollutionEvidencePanel.vue'
+import ReportEvidencePanel from '@/components/ReportEvidencePanel.vue'
+import type { EntryRow, ModuleMeta } from '@/data/types'
 
 const props = defineProps<{ moduleKey: string }>()
-const meta = moduleMeta(props.moduleKey)
+const meta = computed<ModuleMeta>(() => moduleMeta(props.moduleKey))
 const rows = ref<EntryRow[]>([])
 const total = ref(0)
+const page = ref(1)
+const pageSize = 10
 const errorMessage = ref('')
 const filters = ref<Record<string, string>>({})
-const filterFields = meta.fields.slice(0, 3)
+const filterFields = computed(() => meta.value.fields.slice(0, 3))
 const showCreate = ref(false)
 const creating = ref(false)
 const createValues = ref<Record<string, string>>({})
+const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize)))
 const stats = computed(() => [
-  { label: meta.metrics[0], value: total.value },
-  { label: meta.metrics[1], value: rows.value.filter((row) => row.status === meta.statuses[1]).length },
+  { label: meta.value.metrics[0], value: total.value },
   {
-    label: meta.metrics[2],
-    value: rows.value.filter((row) => row.status === meta.statuses[meta.statuses.length - 1]).length,
+    label: meta.value.metrics[1],
+    value: rows.value.filter((row) => row.status === meta.value.statuses[1]).length,
+  },
+  {
+    label: meta.value.metrics[2],
+    value: rows.value.filter(
+      (row) => row.status === meta.value.statuses[meta.value.statuses.length - 1],
+    ).length,
   },
 ])
 const statusSummary = computed(() =>
-  meta.statuses.map((status) => ({
+  meta.value.statuses.map((status) => ({
     status,
     count: rows.value.filter((row) => String(row.status) === status).length,
   })),
@@ -132,20 +160,31 @@ const statusSummary = computed(() =>
 
 function resetFilters() {
   filters.value = {}
+  page.value = 1
+  void reload()
+}
+
+function applyFilter() {
+  page.value = 1
+  void reload()
+}
+
+function goPage(target: number) {
+  page.value = target
   void reload()
 }
 
 async function exportRows() {
   errorMessage.value = ''
   try {
-    await downloadEntries(meta.key, filters.value)
+    await downloadEntries(meta.value.key, filters.value)
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '导出失败'
   }
 }
 
 function openCreate() {
-  createValues.value = Object.fromEntries(meta.fields.map((field) => [field, '']))
+  createValues.value = Object.fromEntries(meta.value.fields.map((field) => [field, '']))
   errorMessage.value = ''
   showCreate.value = true
 }
@@ -154,7 +193,7 @@ async function submitCreate() {
   creating.value = true
   errorMessage.value = ''
   try {
-    const result = await createEntry(meta.key, createValues.value)
+    const result = await createEntry(meta.value.key, createValues.value)
     if (!result.ok) throw new Error(result.message)
     showCreate.value = false
     await reload()
@@ -168,7 +207,7 @@ async function submitCreate() {
 async function runAction(action: string, row: EntryRow) {
   errorMessage.value = ''
   try {
-    const result = await applyAction(meta.key, Number(row.id), action)
+    const result = await applyAction(meta.value.key, Number(row.id), action)
     if (!result.ok) throw new Error(result.message)
     await reload()
   } catch (error) {
@@ -179,13 +218,29 @@ async function runAction(action: string, row: EntryRow) {
 async function reload() {
   errorMessage.value = ''
   try {
-    const payload = await listEntries(meta.key, filters.value)
+    const payload = await listEntries(meta.value.key, filters.value, page.value, pageSize)
     rows.value = payload.items
     total.value = payload.total
+    if (page.value > totalPages.value) {
+      page.value = totalPages.value
+      await reload()
+    }
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '业务列表读取失败'
   }
 }
+
+// 路由在同一组件实例间切换模块时，重新初始化筛选与分页并拉取对应数据。
+watch(
+  () => props.moduleKey,
+  () => {
+    page.value = 1
+    filters.value = {}
+    rows.value = []
+    total.value = 0
+    void reload()
+  },
+)
 
 onMounted(reload)
 </script>
